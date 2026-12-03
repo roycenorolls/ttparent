@@ -4,8 +4,8 @@ import { PostCard, ReminderList } from '@/components/UpdatesFeed';
 
 /**
  * The child's day: a full-width status card (arrival, and who dropped them
- * off), then a dotted rail with today's class posts in time order and
- * pick-up (and who collected them).
+ * off), then a dotted rail with pick-up (and who collected them) and today's
+ * class posts, newest first.
  *
  * The person named is whoever actually carried the child in or out — often a
  * driver or grandparent rather than the parent reading this — so each end of
@@ -38,7 +38,9 @@ export default function DayTimeline({ child, status, updates, reminders }) {
   }
   (updates || []).forEach(u => items.push({ kind: 'post', u, t: minutesOf(u.created_at) }));
   if (state === 'checkedin') items.push({ kind: 'pickup', t: Infinity });
-  items.sort((a, b) => a.t - b.t);
+  // Newest first, so a new post is at the top without scrolling (UAT round 2).
+  // Pick-up / home-safe is the latest point of the day, so it leads the rail.
+  items.sort((a, b) => b.t - a.t);
 
   let post = 0; // post cards cycle red → yellow → blue
   const rail = (

@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:gal/gal.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:share_plus/share_plus.dart';
+import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
@@ -123,11 +123,46 @@ class _ShellState extends State<Shell> {
     return req.grant();
   }
 
+  void _toast(String text, {Duration duration = const Duration(seconds: 4)}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text), duration: duration));
+  }
+
+  void _hideToast() {
+    if (mounted) ScaffoldMessenger.of(context).hideCurrentSnackBar();
+  }
+
+  // File extension for a download: the server's Content-Type first, then the
+  // URL, then the type the web app sent. Photo libraries and "Save as" both
+  // need a real one (iPhone clips are video/quicktime → ".mov").
+  static String _extFor(String? contentType, Uri uri, String fallbackType) {
+    const known = {
+      'application/pdf': 'pdf', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/x-m4v': 'm4v',
+      'video/3gpp': '3gp', 'video/webm': 'webm', 'video/x-matroska': 'mkv', 'video/mpeg': 'mpg',
+    };
+    for (final t in [contentType?.split(';').first.trim().toLowerCase(), fallbackType.toLowerCase()]) {
+      if (t != null && known.containsKey(t)) return known[t]!;
+    }
+    final m = RegExp(r'\.([a-z0-9]{2,4})$').firstMatch(uri.path.toLowerCase());
+    if (m != null) return m.group(1)!;
+    return fallbackType.startsWith('video') ? 'mp4' : 'pdf';
+  }
+
+  // "Save as" dialog: Android's file picker (Downloads by default) or the iOS
+  // Files picker. Returns false when the parent backs out of it.
+  Future<bool> _saveAs(File file, String name) async {
+    final path = await FlutterFileDialog.saveFile(params: SaveFileDialogParams(sourceFilePath: file.path, fileName: name));
+    return path != null;
+  }
+
   // The web app posts {"url", "type", "action"}. Photos and videos go to the
-  // photo library. A PDF is opened in the phone's own viewer ("open") or handed
-  // to the share sheet, where "Save to Files" / Downloads lives ("save").
+  // photo library; a video the library refuses gets the "Save as" dialog
+  // instead. A PDF is opened in the phone's own viewer ("open") or saved
+  // through the "Save as" dialog ("save").
   Future<void> _save(String message) async {
-    String result;
+    String? result;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
     File? file;
     try {
@@ -135,7 +170,8 @@ class _ShellState extends State<Shell> {
       final type = msg['type'] as String? ?? '';
       final uri = Uri.parse(msg['url'] as String);
       final pdf = type == 'application/pdf';
-      if ((!type.startsWith('image') && !type.startsWith('video') && !pdf) || !_isMediaUrl(uri)) {
+      final video = type.startsWith('video');
+      if ((!type.startsWith('image') && !video && !pdf) || !_isMediaUrl(uri)) {
         throw const FormatException('unsupported file');
       }
 
@@ -145,6 +181,7 @@ class _ShellState extends State<Shell> {
       }
       if (!pdf && !await Gal.hasAccess()) await Gal.requestAccess();
 
+      _toast(video ? 'Downloading video…' : 'Downloading…', duration: const Duration(minutes: 5));
       final res = await (await client.getUrl(uri)).close().timeout(const Duration(seconds: 30));
       if (res.statusCode != 200) throw HttpException('status ${res.statusCode}');
 
@@ -153,17 +190,24 @@ class _ShellState extends State<Shell> {
         result = 'Saved to your photos';
       } else {
         // Videos and PDFs can be large: stream to disk instead of holding them in memory.
-        // The library needs a real extension: iPhone clips are video/quicktime, which is ".mov".
-        final sub = type.split('/').last;
-        final ext = pdf ? 'pdf' : (sub == 'quicktime' ? 'mov' : sub.replaceAll(RegExp(r'[^a-z0-9]'), ''));
-        file = File('${Directory.systemTemp.path}/tt_${DateTime.now().millisecondsSinceEpoch}.$ext');
+        final ext = _extFor(res.headers.contentType?.mimeType, uri, type);
+        final name = 'tutortime-${DateTime.now().millisecondsSinceEpoch}.$ext';
+        file = File('${Directory.systemTemp.path}/$name');
         await res.pipe(file.openWrite());
         if (pdf) {
-          await SharePlus.instance.share(ShareParams(files: [XFile(file.path, mimeType: type)]));
-          return;
+          _hideToast();
+          result = await _saveAs(file, name) ? 'Saved' : null;
+        } else {
+          try {
+            await Gal.putVideo(file.path);
+            result = 'Saved to your photos';
+          } on GalException catch (e) {
+            if (e.type == GalExceptionType.accessDenied) rethrow;
+            // The photo library won't take this format: let the parent keep it as a file.
+            _hideToast();
+            result = await _saveAs(file, name) ? 'Saved' : null;
+          }
         }
-        await Gal.putVideo(file.path);
-        result = 'Saved to your photos';
       }
     } on GalException catch (e) {
       result = e.type == GalExceptionType.accessDenied ? 'Allow photo access in Settings to save' : "Couldn't save this file (${e.type.name})";
@@ -173,7 +217,7 @@ class _ShellState extends State<Shell> {
       client.close(force: true);
       if (file != null && await file.exists()) await file.delete();
     }
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(result)));
+    result != null ? _toast(result) : _hideToast();
   }
 
   @override

@@ -323,7 +323,7 @@ function CommentPanel({ T, updateId, onAdded, onRemoved }) {
   return (
     <div style={{ padding: T.panel, marginTop: T.panelTop, borderTop: `2px dashed ${T.rule}` }}>
       <div style={{ fontSize: 12.5, fontWeight: 700, color: T.note, marginBottom: 10 }}>
-        🔒 Only the teachers can read your comments.
+        🔒 Only the teachers and your child's other parent can read these comments.
       </div>
       {(items || []).map(c => c.author === 'teacher' ? (
         <div key={c.id} style={{ background: T.reply, borderRadius: '20px 20px 20px 6px', padding: '10px 14px', marginBottom: 8, marginLeft: 28 }}>
@@ -342,11 +342,17 @@ function CommentPanel({ T, updateId, onAdded, onRemoved }) {
         </form>
       ) : (
         <div key={c.id} style={{ background: T.bubble, borderRadius: '20px 20px 6px 20px', padding: '10px 14px', marginBottom: 8 }}>
+          {/* Both parents share the family's thread: name the other parent's comments. */}
+          {c.mine === false && (
+            <div style={{ fontFamily: 'var(--tt-font-heading)', fontSize: 13, fontWeight: 600, color: T.meta, marginBottom: 2 }}>{c.parent_name}</div>
+          )}
           <div style={{ fontSize: 14, fontWeight: 600, color: T.bubbleInk, lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{c.body}</div>
           <div style={{ fontSize: 11, fontWeight: 700, color: T.meta, marginTop: 4, display: 'flex', gap: 12 }}>
             <span>{shortDate(c.created_at)} · {clock(c.created_at)}</span>
-            <button type="button" onClick={() => { setEditing(c.id); setEditText(c.body); }} style={{ ...LINK_BTN, color: T.meta, fontSize: 11 }}>Edit</button>
-            <button type="button" onClick={() => remove(c.id)} style={{ ...LINK_BTN, color: T.meta, fontSize: 11 }}>Delete</button>
+            {c.mine !== false && <>
+              <button type="button" onClick={() => { setEditing(c.id); setEditText(c.body); }} style={{ ...LINK_BTN, color: T.meta, fontSize: 11 }}>Edit</button>
+              <button type="button" onClick={() => remove(c.id)} style={{ ...LINK_BTN, color: T.meta, fontSize: 11 }}>Delete</button>
+            </>}
           </div>
           {REACTIONS[c.reaction] && (
             <span style={{ display: 'inline-block', marginTop: 6, fontSize: 12, fontWeight: 700, background: T.chip, color: T.bubbleInk, borderRadius: 999, padding: '2px 10px' }}>
